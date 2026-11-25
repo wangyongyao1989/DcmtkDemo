@@ -40,7 +40,10 @@ class ReportExporter(private val context: Context) {
             add("归档：${archive.joinToString("；") { it.message }}")
             add("截图：$screenshot")
             add("PDF：${pdf.message}" + if (pdf.file.path.isEmpty()) "" else "（${pdf.file.absolutePath}）")
-            add("SR：${if (sr.ok) "已导出 ${sr.sopUid}" else sr.error}" + if (srPath.isEmpty()) "" else "（$srPath）")
+            val srText = if (sr.ok) "已导出 ${sr.sopUid}" else sr.error
+            val srSkipped = if (sr.ok && sr.skipped > 0) "（未纳入 ${sr.skipped} 条待重算）" else ""
+            val srPathText = if (srPath.isEmpty()) "" else "（$srPath）"
+            add("SR：$srText$srSkipped$srPathText")
             add("SR 自校验：${if (srVerified.ok) "通过 ${srVerified.docType} ${srVerified.summary}" else srVerified.error}")
         }
     }

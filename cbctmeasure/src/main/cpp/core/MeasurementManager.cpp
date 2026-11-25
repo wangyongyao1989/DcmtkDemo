@@ -454,6 +454,13 @@ const MeasureRecord *MeasurementManager::findMeasure(int id) const {
 
 void MeasurementManager::clearMeasures() { records_.clear(); }
 
+bool MeasurementManager::isPending(const MeasureRecord &rec) {
+    if (rec.detailJson.empty()) return false;
+    bool ok = false;
+    const Json detail = Json::parse(rec.detailJson, &ok);
+    return ok && detail.isObject() && !detail.at("error").asString().empty();
+}
+
 PickResult MeasurementManager::pickByRay(const Vec3 &origin, const Vec3 &dir,
                                         const PickRequest &req) const {
     switch (req.mode) {

@@ -70,6 +70,12 @@ public:
     const MeasureRecord *findMeasure(int id) const;
     void clearMeasures();
 
+    /**
+     * D-13：记录是否"待重算"（detailJson.error 非空）。
+     * 报告层（SR/PDF）据此跳过数值输出并计数，UI 仍保留该行并显示"待重算"。
+     */
+    static bool isPending(const MeasureRecord &rec);
+
     /** 点按屏幕坐标 -> 世界射线的拾取入口（PRD 5.1.3 的"点按取点"） */
     PickResult pickByRay(const Vec3 &origin, const Vec3 &dir, const PickRequest &req) const;
 

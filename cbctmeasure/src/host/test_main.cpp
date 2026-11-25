@@ -3323,6 +3323,33 @@ static void group16JsonIntNarrowing() {
 // 入口
 // ============================================================================
 
+// ============================================================================
+// 组 17：D-13"待重算"判定（SR/PDF 跳过口径的单一数据源）
+//   detailJson.error 非空 => 待重算；空串/缺键/畸形 JSON => 正常记录。
+// ============================================================================
+static void group17PendingPolicy() {
+    beginGroup("组 17  D-13 待重算判定（SR/PDF 跳过口径）");
+
+    MeasureRecord r;
+    r.detailJson = "";
+    checkTrue("空 detailJson 不判待重算", !MeasurementManager::isPending(r));
+
+    r.detailJson = "{\"d\":12.345}";
+    checkTrue("正常详情不判待重算", !MeasurementManager::isPending(r));
+
+    r.detailJson = "{\"error\":\"\"}";
+    checkTrue("error 为空串不判待重算", !MeasurementManager::isPending(r));
+
+    r.detailJson = "{\"error\":\"体数据未绑定\"}";
+    checkTrue("error 非空判待重算", MeasurementManager::isPending(r));
+
+    r.detailJson = "{\"d\":1.0,\"error\":\"点数不足\"}";
+    checkTrue("带数值但 error 非空仍判待重算", MeasurementManager::isPending(r));
+
+    r.detailJson = "{bad json";
+    checkTrue("畸形 detailJson 不误判待重算", !MeasurementManager::isPending(r));
+}
+
 int main() {
     // 崩溃时最后几行日志不能整块丢掉（块缓冲的 stdout 在 SIGSEGV 下不会被刷）
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -3344,6 +3371,7 @@ int main() {
     group14ImplantLibraryAndCrown();
     group15NerveRisk();
     group16JsonIntNarrowing();
+    group17PendingPolicy();
 
     printf("\n================ PRD §6 精度实测汇总 ================\n");
     printf("  AC-01 距离  最坏绝对误差 = %.3e mm（要求 <= 0.1 mm）%s\n",

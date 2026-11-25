@@ -81,9 +81,14 @@ class ReportGenerator(private val context: Context) {
         val doc = PdfDocument()
         val pager = Pager(doc)
         return try {
+            // D-13：报告条目数按"实际纳入"统计，待重算记录不计数（与 SR 口径一致）
+            val reportableMeasures = records.count { !it.isFailed() }
             pager.startPage()
             drawTitle(pager, info, operatorName)
-            drawPatientBlock(pager, info, records.size + rois.size + implants.size + annotations.size)
+            drawPatientBlock(
+                pager, info,
+                reportableMeasures + rois.size + implants.size + annotations.size,
+            )
             drawMeasureTable(pager, records)
             drawRoiTable(pager, rois)
             drawImplantTable(pager, implants, nerves)
@@ -147,28 +152,36 @@ class ReportGenerator(private val context: Context) {
 
     private fun drawMeasureTable(pager: Pager, records: List<MeasureItem>) {
         pager.section(headPaint, "二、测量结果（M-01 ~ M-08）")
-        if (records.isEmpty()) {
-            pager.drawText(dimPaint, "（本次无测量项）")
-            pager.addLine(6f)
-            return
-        }
-        pager.tableHeader(
-            colPaint,
-            arrayOf("序号", "类型", "名称", "数值", "ROI", "备注"),
-            floatArrayOf(0.09f, 0.14f, 0.24f, 0.19f, 0.08f, 0.26f),
-        )
-        for (r in records) {
-            val value = if (r.isFailed()) "待重算" else r.displayValue()
-            pager.tableRow(
-                bodyPaint,
-                arrayOf(
-                    r.id.toString(),
-                    MeasureType.label(r.type),
-                    r.name.ifEmpty { "-" },
-                    value,
-                    if (r.roiId > 0) r.roiId.toString() else "-",
-                    r.note.ifEmpty { r.errorText() }.ifEmpty { "-" },
+        // D-13：待重算记录不写数值也不进表（避免"待重算"被下游当成结论），
+        // 只在表后注明未纳入条数；SR 侧由 SrReport 写 TEXT 说明，同一口径。
+        val included = records.filterNot { it.isFailed() }
+        val skipped = records.size - included.size
+        if (included.isEmpty()) {
+            pager.drawText(dimPaint, "（本次无有效测量项）")
+        } else {
+            pager.tableHeader(
+                colPaint,
+                arrayOf("序号", "类型", "名称", "数值", "ROI", "备注"),
+                floatArrayOf(0.09f, 0.14f, 0.24f, 0.19f, 0.08f, 0.26f),
+            )
+            for (r in included) {
+                pager.tableRow(
+                    bodyPaint,
+                    arrayOf(
+                        r.id.toString(),
+                        MeasureType.label(r.type),
+                        r.name.ifEmpty { "-" },
+                        r.displayValue(),
+                        if (r.roiId > 0) r.roiId.toString() else "-",
+                        r.note.ifEmpty { "-" },
+                    )
                 )
+            }
+        }
+        if (skipped > 0) {
+            pager.drawText(
+                dimPaint,
+                "未纳入 $skipped 条待重算测量记录（体数据未绑定或点数不足），请重新计算后另行导出。",
             )
         }
         pager.addLine(8f)

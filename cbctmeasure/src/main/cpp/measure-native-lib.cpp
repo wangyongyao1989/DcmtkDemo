@@ -999,16 +999,19 @@ Java_com_wangyao_cbctmeasure_jni_ReportJni_exportSr(JNIEnv *env, jclass clazz, j
     srItemsFromRecords(s->mgr, items);
 
     std::string sopUid, err;
+    int skipped = 0;
     const bool written = SrReport::writeSrFile(
             outp.c(), info, items, s->mgr.implants(), s->mgr.nervePaths(),
             req.at("operatorName").asString("CBCT MEASURE USER"),
             req.at("description").asString("CBCT 测量与手术规划报告"),
-            sopUid, err);
+            skipped, sopUid, err);
     resp.set("ok", Json::makeBool(written));
     resp.set("sopUid", Json::makeString(sopUid));
     resp.set("error", Json::makeString(err));
-    LOGD("exportSr -> %s ok=%d sop=%s items=%zu", outp.c(), (int) written, sopUid.c_str(),
-         items.size());
+    // D-13：待重算条数随回执返回，UI 在导出摘要里如实显示"未纳入 N 条"。
+    resp.set("skipped", Json::makeNumber((double) skipped));
+    LOGD("exportSr -> %s ok=%d sop=%s items=%zu skipped=%d", outp.c(), (int) written,
+         sopUid.c_str(), items.size(), skipped);
     return JSON_STR(env, resp);
 }
 

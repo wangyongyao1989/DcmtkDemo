@@ -767,6 +767,8 @@ data class SrResult(
     val docType: String,
     val summary: String,
     val error: String,
+    /** D-13：因"待重算"而未写入 SR 的测量条数（报告内另有 TEXT 说明）。 */
+    val skipped: Int = 0,
 ) {
     companion object {
         fun from(json: String?): SrResult {
@@ -779,6 +781,7 @@ data class SrResult(
                     docType = j.optString("docType"),
                     summary = j.optString("summary"),
                     error = j.optString("error"),
+                    skipped = j.optInt("skipped"),
                 )
             } catch (e: Exception) {
                 SrResult(false, "", "", "", "响应解析失败：${e.message}")
