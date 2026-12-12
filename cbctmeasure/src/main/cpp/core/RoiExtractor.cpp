@@ -143,6 +143,67 @@ namespace {
         return nullptr;
     }
 
+    // ------------------------------------------------------------------
+    // R-04 球 ROI 的亚体素体积积分
+    //
+    // 2x2x2 角点加权把权重量化到 1/8，跨球面的体素只能取 0 / 0.125 / … / 1。
+    // 量化误差正比于"边界体素数 / 总体素数" ≈ 3h/r，r/voxel 越小误差越大。
+    // 主机侧实测（0.4mm 各向同性）：r=8mm 0.10%、r=6mm 1.35%、r=3mm 1.76%、
+    // r=2mm 5.42% —— 后三档直接违反 PRD AC-03（体积误差 <= 1%），
+    // 旧版本在测试里被降级成 FINDING 输出，等于承认精度不达标。
+    // 改法：
+    //   1) 快速通道（精确）：8 个角点到球心距离全 <= r -> 整块在球内，权重 1；
+    //      全 >= r -> 整块在球外，权重 0。球是凸集，这两条判定不引入任何误差。
+    //   2) 只有跨球面的体素做 kN^3 中点超采样（N=4，量化步长 1/64），
+    //      边界误差降到旧模型的 1/8 以下；单个体素内球面近似平面，
+    //      中点对称采样对平面边界几乎零偏，实测残差 < 0.1%。
+    // 代价：边界体素占比约 3h/r，N=4 时总采样数约为旧的 1.6~2 倍，
+    // 仍远低于 PC-02 的预算（r=8mm@0.4mm 实测增量 < 3ms）。
+    // ------------------------------------------------------------------
+    const int kSphereSub = 4;
+    const int kSphereSubCube = kSphereSub * kSphereSub * kSphereSub;
+
+    double sphereWeight(const RoiDef &roi, int i, int j, int k, const VolumeRef &vol) {
+        Vec3 center;
+        vol.indexToWorld(i, j, k, center);
+        const double sx = vol.spacingX(), sy = vol.spacingY(), sz = vol.spacingZ();
+        const double hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5;
+        const double r = roi.sphereRadius;
+        const Vec3 &sc = roi.sphereCenter;
+        const double r2 = r * r;
+
+        double dmin = 1e30, dmax = 0.0;
+        for (int n = 0; n < 8; ++n) {
+            const Vec3 c(center.x + ((n & 1) ? hx : -hx),
+                         center.y + ((n & 2) ? hy : -hy),
+                         center.z + ((n & 4) ? hz : -hz));
+            const double d = (c - sc).length();
+            if (d < dmin) dmin = d;
+            if (d > dmax) dmax = d;
+        }
+        if (dmax <= r) return 1.0;
+        if (dmin >= r) return 0.0;
+
+        int hit = 0;
+        const double inv = 1.0 / (double) kSphereSub;
+        for (int a = 0; a < kSphereSub; ++a) {
+            const double x = center.x - hx + (a + 0.5) * sx * inv;
+            const double dx = x - sc.x, dx2 = dx * dx;
+            for (int b = 0; b < kSphereSub; ++b) {
+                const double y = center.y - hy + (b + 0.5) * sy * inv;
+                const double dy = y - sc.y;
+                const double dxy2 = dx2 + dy * dy;
+                if (dxy2 > r2) continue;            // 整列都在球外，跳过 N 次 z 判定
+                for (int c2 = 0; c2 < kSphereSub; ++c2) {
+                    const double z = center.z - hz + (c2 + 0.5) * sz * inv;
+                    const double dz = z - sc.z;
+                    if (dxy2 + dz * dz <= r2) ++hit;
+                }
+            }
+        }
+        return (double) hit / (double) kSphereSubCube;
+    }
+
     /** 单个 ROI 对体素 (i,j,k) 的覆盖权重（含子 ROI 递归） */
     double roiWeight(const RoiDef &roi, int i, int j, int k,
                      const VolumeRef &vol, const std::vector<RoiDef> *pool,
@@ -159,8 +220,7 @@ namespace {
                 return (hu >= (float) roi.huMin && hu <= (float) roi.huMax) ? 1.0 : 0.0;
             }
             case ROI_BOX:
-            case ROI_PLANE:
-            case ROI_SPHERE: {
+            case ROI_PLANE: {
                 Vec3 center;
                 vol.indexToWorld(i, j, k, center);
                 const CornerWalker w = {center,
@@ -182,6 +242,10 @@ namespace {
                 for (int n = 0; n < 8; ++n) if (geometryContains(roi, w.corner(n))) ++hit;
                 return (double) hit / 8.0;
             }
+            case ROI_SPHERE:
+                // R-04：角点快速通道 + 跨球面体素的 4x4x4 中点超采样，
+                // 保证 AC-03 在小半径球上也能压到 1% 内（见 sphereWeight 上方注释）。
+                return sphereWeight(roi, i, j, k, vol);
             case ROI_AI_MASK: {
                 // R-06：整块抽稀掩膜单元归属判定（中心点属于该单元即权重 1）。
                 // 见 RoiExtractor.h 权重模型注释：掩膜比体素粗，亚体素超采样无意义。

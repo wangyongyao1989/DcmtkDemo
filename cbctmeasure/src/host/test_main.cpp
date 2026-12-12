@@ -567,9 +567,11 @@ static void group5VolumeAndHuStats() {
         printf("        R-04 r=5mm @0.4mm：实测 %.4f / 解析 %.4f mm³，相对误差 %.4f%%\n",
                s5.volumeMm3, tru5, relErrOf(s5.volumeMm3, tru5) * 100.0);
 
-        // 小 ROI：角点加权模型（core/RoiExtractor.cpp:97-102 的 2x2x2 超采样）
-        // 的量化偏差按 O(voxel/r) 增长，r<=3mm 时实测超过 PRD 的 1%。
-        // 这不是用例写错，也不是崩溃级缺陷，而是模型的固有精度上限 -> FINDING。
+        // 小 ROI：旧模型（2x2x2 角点加权，量化步长 1/8）的偏差按 O(voxel/r) 增长，
+        // r<=6mm 时实测 1.35%~5.42%，违反 PRD AC-03。
+        // 现已改成"角点快速通道 + 跨球面体素 4x4x4 中点超采样"（core/RoiExtractor.cpp
+        // sphereWeight()），量化步长降到 1/64，这三档应当回到 1% 内。
+        // 保留 FINDING 通道作为兜底：若将来又退化，报告里能看到实测数字而不是静默通过。
         const double smallR[3] = {3.0, 6.0, 2.0};
         for (int i = 0; i < 3; ++i) {
             RoiDef rr; rr.type = ROI_SPHERE; rr.sphereCenter = Vec3(c, c, c); rr.sphereRadius = smallR[i];
