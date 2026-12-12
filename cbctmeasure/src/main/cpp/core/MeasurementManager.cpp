@@ -1276,24 +1276,43 @@ void MeasurementManager::buildPlanOverlay(std::vector<OverlayPrim> &out) const {
         dot.world.push_back(im.entry);
         out.push_back(dot);
 
+        // 叠加层标签的排版口径（AC-10 可用性 / S-06）：
+        // 旧版本每颗种植体挂两条长文本 —— 指标行 "#40 上颌3 D4.0xL10.0 骨高3.2 骨宽4.1
+        // 神经1.8 间距-1.0"（约 40 字）+ 整段 warnText（可拼 4 条告警 + S-11/S-12 说明，
+        // 100 字以上）。11 颗种植体就是 22 条长标签堆在同一片骨面上，真机截图里
+        // 3D 视图被红字完全盖住，等于没有叠加层。
+        // 现在：标签只留"#id 名称"这一条短标识，告警只留首条（最严重的那条，
+        // warningText 的顺序是 骨高 -> 骨宽 -> 神经 -> 间距），余下条数以 (+N) 提示。
+        // 完整指标与全部告警在结果面板、PDF 报告和 SR 里都有，不靠屏幕标签承载。
         OverlayPrim t;
         t.kind = OK_TEXT;
         t.color = col;
         t.world.push_back(im.entry);
-        char buf[256];
-        snprintf(buf, sizeof(buf), "%s D%.1fxL%.1f 骨高%.1f 骨宽%.1f 神经%.1f 间距%.1f",
-                 im.name.c_str(), im.diaMm, im.lengthMm, im.boneHeightMm, im.boneWidthMm,
-                 im.nerveDistMm, im.minSpacingMm);
+        char buf[128];
+        snprintf(buf, sizeof(buf), "#%d %s", im.id, im.name.c_str());
         t.text = buf;
         t.labelAnchored = 1;
         out.push_back(t);
 
         if (im.level != SAFE_GREEN && !im.warnText.empty()) {
+            std::string body = im.warnText;
+            while (body.size() >= 2 && body.compare(body.size() - 2, 2, "; ") == 0)
+                body.erase(body.size() - 2);          // warningText 每条都以 "; " 结尾
+            int extra = 0;
+            for (size_t p = body.find("; "); p != std::string::npos; p = body.find("; ", p + 1))
+                ++extra;
+            const size_t sep = body.find("; ");
+            std::string first = sep == std::string::npos ? body : body.substr(0, sep);
+            if (extra > 0) {
+                char suf[24];
+                snprintf(suf, sizeof(suf), " (+%d)", extra);
+                first += suf;
+            }
             OverlayPrim w;
             w.kind = OK_TEXT;
             w.color = col;
             w.world.push_back(im.tip);
-            w.text = im.warnText;
+            w.text = first;
             w.labelAnchored = 1;
             out.push_back(w);
         }

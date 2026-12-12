@@ -1325,6 +1325,27 @@ static void group7Manager() {
         for (size_t i = 0; i < plan.size(); ++i)
             if (plan[i].kind == OK_CAPSULE) hasCapsule = true;
         checkTrue("方案叠加含种植体轮廓", hasCapsule);
+
+        // AC-10 可用性：叠加层文字必须短。旧版本每颗种植体挂一条 40 字的指标行
+        // 加一整段 warnText（100+ 字），11 颗时把 3D 渲染区完全盖住。
+        // 这里钉住契约：单条标签 <= 64 字节（"神经管距离危险 0.5mm（安全值 >= 2.0mm）"
+        // 这类单条告警本身就有 51 字节，不能再压），且每条不含 "; "（多告警已折叠）。
+        size_t longest = 0, textCount = 0;
+        std::string longestText;
+        bool hasMulti = false;
+        for (size_t i = 0; i < plan.size(); ++i) {
+            if (plan[i].kind != OK_TEXT) continue;
+            ++textCount;
+            if (plan[i].text.find("; ") != std::string::npos) hasMulti = true;
+            if (plan[i].text.size() > longest) {
+                longest = plan[i].text.size();
+                longestText = plan[i].text;
+            }
+        }
+        checkTrue("方案叠加文字标签不超过 64 字节（AC-10 可读性）", longest <= 64);
+        checkTrue("方案叠加不拼接多条告警（只用 (+N) 折叠）", !hasMulti);
+        printf("        方案叠加文字标签 %zu 条，最长 %zu 字节：\"%s\"\n",
+               textCount, longest, longestText.c_str());
     }
     // snapToVoxelCenter：落点消抖必须真的吸附到体素中心
     {
