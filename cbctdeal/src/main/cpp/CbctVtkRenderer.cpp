@@ -1382,15 +1382,39 @@ void CbctVtkRenderer::resetSegmentHuRange() {
 }
 
 bool CbctVtkRenderer::captureFrame(std::vector<uint8_t> &rgba, int &w, int &h) {
+    return renderAndReadback(rgba, w, h);
+}
+
+bool CbctVtkRenderer::renderAndReadback(std::vector<uint8_t> &rgba, int &w, int &h) {
     w = 0;
     h = 0;
     rgba.clear();
     bool ok = false;
     post([this, &rgba, &w, &h, &ok] {
         if (!renderWindow_ || !window_) return;
-        // vtkWindowToImageFilter 内部会 InvokeEvent(RenderStart/End) 触发一次
-        // Render() 并按渲染窗口像素格式回读，是 VTK 官方的截图路径；
-        // 必须在渲染线程调用（EGL 上下文绑定线程）。
+        // 1) 先真的渲染一帧。截图必须反映"此刻"的场景（相机/切面/不透明度都可能刚改过），
+        //    而 renderLoop 的 dirty_ 渲染发生在任务队列排空之后 —— 若把渲染留给它，
+        //    回读到的就是上一帧，且一次截图要等两次同步往返。
+        //    这里复用 renderLoop 里的同一条渲染前处理：排空滞留 GL 错误 +
+        //    强制同步 vtkOpenGLState 的 FBO 绑定缓存（裸 glBindFramebuffer 会绕过缓存）。
+        while (glGetError() != GL_NO_ERROR) {}
+        if (renderWindow_->GetState()) {
+            GLint realDraw = 0, realRead = 0;
+            glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &realDraw);
+            glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &realRead);
+            renderWindow_->GetState()->vtkglBindFramebuffer(GL_DRAW_FRAMEBUFFER, (unsigned) realDraw);
+            renderWindow_->GetState()->vtkglBindFramebuffer(GL_READ_FRAMEBUFFER, (unsigned) realRead);
+            while (glGetError() != GL_NO_ERROR) {}
+        }
+        try {
+            renderWindow_->Render();
+        } catch (...) {
+            LOGW("renderAndReadback: render exception");
+            return;
+        }
+        // 2) 回读。vtkWindowToImageFilter 内部会再 InvokeEvent(RenderStart/End)，
+        //    触发一次额外的 Render()；这是 VTK 官方截图路径的必要行为，
+        //    必须在渲染线程（EGL 上下文绑定线程）调用。
         vtkNew<vtkWindowToImageFilter> winToImg;
         winToImg->SetInput(renderWindow_);
         winToImg->SetInputBufferTypeToRGBA();

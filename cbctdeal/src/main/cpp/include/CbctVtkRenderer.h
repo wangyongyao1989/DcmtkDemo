@@ -169,6 +169,16 @@ private:
 
     // ---------- 渲染线程基础设施 ----------
     void post(const std::function<void()> &task, bool synchronous);
+    /**
+     * 立即渲染一帧并（可选）回读 RGBA。渲染线程内调用。
+     *
+     * 关键点：必须**在任务体内部**直接调用 renderWindow_->Render()，
+     * 不能依赖 renderLoop 末尾的 dirty_ 分支。旧实现走 post(...,true) 投任务，
+     * 任务体只做 window-to-image，随后 renderLoop 才因 dirty_ 渲染；
+     * 于是回读的是"上一帧"，而且一次截图要等两次同步往返
+     * （真机 1880x600 实测 646ms，PC-03 要求 <=500ms）。
+     */
+    bool renderAndReadback(std::vector<uint8_t> &rgba, int &w, int &h);
     void renderLoop();
     void markDirty();   // 渲染线程内调用：标记需要重绘
 
