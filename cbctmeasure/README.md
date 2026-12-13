@@ -20,6 +20,7 @@ core 层不 include 任何 Android/VTK/DCMTK 头文件，因此可以在主机�
 | [`USER.md`](USER.md) | 使用/演示 | 每个工具的手势步骤、面板读数含义、归档与导出、常见问题 |
 | [`doc/TEST_REPORT.md`](doc/TEST_REPORT.md) | 验收 | 一期真机回归逐条结果（AC-01~AC-10 / PC-01~PC-05）、缺陷与修复、证据（日志/产物/截图） |
 | [`doc/AI_ONNX_TEST_REPORT.md`](doc/AI_ONNX_TEST_REPORT.md) | 验收（Phase 2） | **ONNX Runtime Android 模型推理**测试报告：运行时集成偏差记档（Prefab→dlopen）、牙科 CBCT 数据来源与划分纪律、AI-01 精度实测（F1 0.5828，**未达 PRD 0.85**）、AC-08 主机/真机奇偶校验 PASS、PC-05 延迟与体积取证、缺陷与修复 |
+| [`doc/D13_SR_PENDING_POLICY.md`](doc/D13_SR_PENDING_POLICY.md) | 设计/验收 | **D-13 待重算记录的报告口径**：UI 保留可重算行，PDF/SR 不写数值、注明未纳入条数；含行为矩阵、8 个改动点、主机单测组 17 与真机验收步骤 |
 | [`doc/UI_SPLIT_LAYOUT_REGRESSION_REPORT.md`](doc/UI_SPLIT_LAYOUT_REGRESSION_REPORT.md) | 验收（UI 重构轮） | AI 面板剥离 + 结果折叠 + 按钮布局这一轮的两轮真机记录：round5 全量回归、D-01~D-07 缺陷与代码修复、round6 逐条回测（R1~R16）、性能与内存取证、主机侧 `verify_all` 56/56、AC-08 复跑（两次独立导出逐字节相同） |
 | [`doc/ROUND7_FULL_DEVICE_REGRESSION_REPORT.md`](doc/ROUND7_FULL_DEVICE_REGRESSION_REPORT.md) | 验收（第 7 轮，纯回归） | HEAD `f418b5d` 零代码改动下的全量真机复测：A~J 十组场景逐条判定 + 测量族读数与主机侧算术核对、AC-08 第三次 PASS、PC-01~PC-05 数字；新增缺陷 **D-08~D-12**（神经管撤销结构性空操作、BACK 销毁会话、S-06 负间距被丢弃、AI 位点重复采纳、掩膜大实例把 PC-01 顶穿到 382 ms），并逐条标注证据是否落盘 |
 | [`src/host/ai/parity_ref/METRICS.md`](src/host/ai/parity_ref/METRICS.md) | 复现 | 冻结模型 `teeth_cnn v2` 的训练/标定契约、设备轴序依据、parity 夹具清单与判定规则（机器可读版在 `device_parity.json`） |

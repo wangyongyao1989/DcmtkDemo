@@ -332,6 +332,7 @@ namespace MeasureJniHelper {
             item.value = r.value;
             item.unit = r.unit;
             item.note = r.note;
+            item.pending = MeasurementManager::isPending(r);
             out.push_back(item);
         }
     }

@@ -171,7 +171,15 @@ void Json::dumpScalar(std::string &out) const {
                 snprintf(buf, sizeof(buf), "%.0f", num_);
                 out += buf;
             } else {
-                snprintf(buf, sizeof(buf), "%.12g", num_);
+                // 非整数：先试 %.15g（绝大多数测量值 15 位有效数字即可精确往返），
+                // 回读不一致再退到 %.17g（double 的完整精度）。
+                // 旧版本固定 %.12g，往返最坏相对偏差 7.362e-13 —— 对 0.1mm / 0.5 度
+                // 的门槛无害，但会让"存档 -> 恢复 -> 再存档"逐字节不收敛，
+                // 归档比对与回归基线都拿不到稳定指纹。
+                snprintf(buf, sizeof(buf), "%.15g", num_);
+                if (strtod(buf, nullptr) != num_) {
+                    snprintf(buf, sizeof(buf), "%.17g", num_);
+                }
                 out += buf;
             }
             break;

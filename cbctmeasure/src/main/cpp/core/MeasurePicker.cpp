@@ -163,14 +163,19 @@ PickResult MeasurePicker::pickPlane(const Vec3 &origin, const Vec3 &dir,
     if (t <= 0.0) { r.describe = "plane behind camera"; return r; }
     const Vec3 p = origin + dir * t;
     // 平面内的两个分量必须落在体数据范围内（交点钳到边界内 1 个像素，容忍指尖误差）
+    // 逐轴取自己的 spacing：旧版本下界一律用 spacingX()，各向异性数据上
+    // （CBCT 典型 0.4/0.4/2.5mm）y/z 方向的容差被放大到 2.5/0.4 = 6 倍以上，
+    // 边缘一像素内的点击会被判成"hit outside plane extent"直接丢事件。
     const int order[3] = {0, 1, 2};
     for (int n = 0; n < 3; ++n) {
         const int a = order[n];
         if (a == axis) continue;
         const double v = a == 0 ? p.x : (a == 1 ? p.y : p.z);
-        const double maxV = (a == 0 ? vol_.width() : (a == 1 ? vol_.height() : vol_.depth())) *
-                            (a == 0 ? vol_.spacingX() : (a == 1 ? vol_.spacingY() : vol_.spacingZ()));
-        if (v < -vol_.spacingX() || v > maxV) { r.describe = "hit outside plane extent"; return r; }
+        const double spA = a == 0 ? vol_.spacingX() : (a == 1 ? vol_.spacingY() : vol_.spacingZ());
+        const double dim = (double) (a == 0 ? vol_.width()
+                                            : (a == 1 ? vol_.height() : vol_.depth()));
+        const double maxV = dim * spA;   // 末体素中心 (dim-1)*spA，再放半个体素
+        if (v < -spA || v > maxV) { r.describe = "hit outside plane extent"; return r; }
     }
     Vec3 snapped = snapToVoxelCenter(p);
     // 只吸附平面内分量，法向分量必须精确等于该层层位（否则测量点会漂到相邻层）

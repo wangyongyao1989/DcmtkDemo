@@ -74,6 +74,10 @@ class MeasureOverlayView @JvmOverloads constructor(
     /** drawLabel 的求交工作区（避免在 onDraw 路径里分配） */
     private val scratch = RectF()
 
+    /** 本帧已落位的文字标签数（受 [MAX_TEXT_LABELS] 封顶）与本帧被丢弃的标签数 */
+    private var labelCount = 0
+    private var droppedLabels = 0
+
     /** 已提交的图元（Native 产出）与其投影后的屏幕点 */
     private var prims: List<OverlayPrim> = emptyList()
     private var worldPts: DoubleArray = DoubleArray(0)
@@ -225,6 +229,8 @@ class MeasureOverlayView @JvmOverloads constructor(
         val t0 = SystemClock.elapsedRealtimeNanos()
         super.onDraw(canvas)
         labelRects.clear()
+        labelCount = 0
+        droppedLabels = 0
         if (screenPts.size >= 2) {
             for (prim in prims) drawPrim(canvas, prim, screenPts)
         }
@@ -377,12 +383,31 @@ class MeasureOverlayView @JvmOverloads constructor(
         canvas.drawCircle(pts[from * 2], pts[from * 2 + 1], r, primPaint)
     }
 
-    /** 文字锚在末点：纯文字图元只有一个锚点，线框类图元锚在最后一个顶点 */
-    private fun drawLabel(canvas: Canvas, prim: OverlayPrim, pts: FloatArray, from: Int, to: Int) {
-        if (to - from <= 0) return
+    /**
+     * 文字锚在末点：纯文字图元只有一个锚点，线框类图元锚在最后一个顶点。
+     *
+     * 旧实现有个真机暴露的硬伤：避让 6 行都不成时仍然 `drawText`，于是
+     * "11 个种植体 + 每个 2 行指标/预警" 全部堆在同一个锚点附近，
+     * 3D 视图被一片红字盖住（AC-10 可用性验收不通过）。
+     * 现在的口径：
+     *   1) 每帧文字标签总数封顶 [MAX_TEXT_LABELS]，超出的直接不画
+     *      （宁可少几个标签，也不能把整个渲染区糊掉）；
+     *   2) 避让 [LABEL_AVOID_TRIES] 行仍冲突 -> 本帧放弃这个标签，不再叠画；
+     *   3) 锚点完全落在画布外 -> 不画（否则半截字贴在屏幕边缘反而更乱）。
+     * 返回是否真的落位，供调用方统计"本帧丢了多少标签"。
+     */
+    private fun drawLabel(canvas: Canvas, prim: OverlayPrim, pts: FloatArray, from: Int, to: Int): Boolean {
+        if (to - from <= 0) return false
+        if (labelCount >= MAX_TEXT_LABELS) { droppedLabels++; return false }
         val anchor = to - 1
-        val x = pts[anchor * 2] + 8f * density
-        var y = pts[anchor * 2 + 1] - 6f * density
+        val ax = pts[anchor * 2]
+        val ay = pts[anchor * 2 + 1]
+        if (ax < -64f || ay < -64f || ax > width + 64f || ay > height + 64f) {
+            droppedLabels++
+            return false
+        }
+        val x = ax + 8f * density
+        var y = ay - 6f * density
         textPaint.color = if (Color.alpha(prim.color) > 200) prim.color else Color.WHITE
         textPaint.textSize = 12f * density * if (prim.kind == OverlayKind.TEXT) 1.05f else 0.95f
         val w = textPaint.measureText(prim.text)
@@ -396,12 +421,16 @@ class MeasureOverlayView @JvmOverloads constructor(
             scratch.set(x, y - textPaint.textSize, x + w, y + textPaint.textSize * 0.35f)
             if (labelRects.none { RectF.intersects(it, scratch) }) {
                 labelRects.add(RectF(scratch))
-                break
+                labelCount++
+                canvas.drawText(prim.text, x, y, textPaint)
+                return true
             }
             y += lineH
             tries++
         }
-        canvas.drawText(prim.text, x, y, textPaint)
+        // 避让到第 6 行还冲突：放弃，不再叠画
+        droppedLabels++
+        return false
     }
 
     private fun alpha(c: Int, a: Float): Int =
@@ -478,7 +507,15 @@ class MeasureOverlayView @JvmOverloads constructor(
         /** PC-02 统计窗口长度（ms）：1s 内的 onDraw 次数即叠加层刷新帧率 */
         const val FPS_WINDOW_MS = 1000L
 
-        /** 标签避让的最大下移次数：再挤就不挪了，宁可压字也不让文字飘出图元 */
+        /** 标签避让的最大下移次数：再挤就放弃该标签，不再叠画成一团红字 */
         const val LABEL_AVOID_TRIES = 6
+
+        /**
+         * 每帧最多画多少个文字标签。
+         * 11 颗种植体时 Native 会产出 22 条文字（指标行 + 预警行），
+         * 全部落位等于把 3D 渲染区糊死（AC-10 可用性）。取 12 是因为
+         * 一屏 1200x1920dp 在 12sp 下最多也就排得下十几行不重叠的文字。
+         */
+        const val MAX_TEXT_LABELS = 12
     }
 }

@@ -515,6 +515,7 @@ class CbctMeasureFragment : Fragment(), MeasureToolController.Host, CbctAiHost {
         val isVr = binding.rgVtkMode.checkedRadioButtonId == binding.rbVtkVr.id
         val state = controller?.state ?: ToolState.VIEW
         if (!isVr || (state != ToolState.MEASURE_AREA && state != ToolState.NERVE_TRACE)) return
+        if (state == ToolState.NERVE_TRACE) pruneEmptyNerveTracePath()
         syncingToolRadio = true
         binding.rgTool.check(binding.rbView.id)
         syncingToolRadio = false
@@ -616,6 +617,10 @@ class CbctMeasureFragment : Fragment(), MeasureToolController.Host, CbctAiHost {
         if (syncingToolRadio) return
         val c = controller ?: return
         val state = toolStateOf(binding.rgTool.checkedRadioButtonId)
+        // 按了"添加神经管"却一笔没描就切走：路径在按钮按下时已建，这里回收空壳
+        if (c.state == ToolState.NERVE_TRACE && state != ToolState.NERVE_TRACE) {
+            pruneEmptyNerveTracePath()
+        }
         ensureMprForSliceTools(state)
         c.switchState(state)
         // 状态机可能在 switchState 里改 measureType（角度 <-> 距离），把结果同步回单选按钮
@@ -691,12 +696,35 @@ class CbctMeasureFragment : Fragment(), MeasureToolController.Host, CbctAiHost {
         syncingToolRadio = false
     }
 
+    /**
+     * 清掉「按了添加神经管但一笔没描」的空路径。
+     *
+     * addNervePathAndTrace 一进按钮就建路径并进入 NERVE_TRACE（控制器需要 id 才能
+     * appendNervePoint），但用户可能按完就切走/保存，于是归档里留下 0 点路径：
+     * S-05 的 nerveDistance 对 <2 点返回 -1（不参与判级），结果面板多一条永远无效
+     * 的"神经管 N"，报告里也会列出空行。这里按控制器当前描记目标定点清理，
+     * 不动 AI 生成的路径，也不动用户描过点的路径。
+     */
+    private fun pruneEmptyNerveTracePath() {
+        val c = controller ?: return
+        val handle = sessionHandle
+        val id = c.nervePathId
+        if (handle == 0L || id <= 0) return
+        val path = SurgeryPlanJni.nervesOf(MeasureJni.dumpPlan(handle)).firstOrNull { it.id == id }
+        if (path == null || path.points.isNotEmpty()) return
+        if (SurgeryPlanJni.removeNervePath(handle, id)) {
+            Log.d(TAG, "pruneEmptyNerveTracePath: 删除未描记的空路径 #$id")
+            c.notifyDataChanged()
+        }
+    }
+
     /** 进入 NERVE_TRACE 前必须先有路径：界面负责建路径，状态机只负责描点 */
     private fun addNervePathAndTrace() {
         if (sessionHandle == 0L) {
             toast("请先解析序列")
             return
         }
+        pruneEmptyNerveTracePath()   // 连按两次按钮时，先回收上一次的空壳
         val count = SurgeryPlanJni.nervesOf(MeasureJni.dumpPlan(sessionHandle)).size + 1
         val id = SurgeryPlanJni.addNervePath(
             sessionHandle, "神经管 $count", SafetyLevel.COLOR_RED, NERVE_RADIUS_MM
@@ -1061,6 +1089,8 @@ class CbctMeasureFragment : Fragment(), MeasureToolController.Host, CbctAiHost {
         when (row.ownerKind) {
             OverlayOwner.ROI -> showRoiStats(row.id)
             OverlayOwner.NERVE -> {
+                // 从空壳路径切换到另一条：先回收当前未描记的路径
+                if (controller?.state == ToolState.NERVE_TRACE) pruneEmptyNerveTracePath()
                 syncingToolRadio = true
                 binding.rgTool.check(binding.rbNerve.id)
                 syncingToolRadio = false
@@ -1367,6 +1397,7 @@ class CbctMeasureFragment : Fragment(), MeasureToolController.Host, CbctAiHost {
             return
         }
         if (archiveSaving) return
+        pruneEmptyNerveTracePath()   // 不把 0 点空壳写进归档
         archiveSaving = true
         binding.btnSaveArchive.isEnabled = false
         // 归档 JSON 有几百 KB，主线程写入会卡住拖动/渲染；与导出链路一样放 IO

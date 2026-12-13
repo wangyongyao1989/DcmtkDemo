@@ -567,9 +567,11 @@ static void group5VolumeAndHuStats() {
         printf("        R-04 r=5mm @0.4mm：实测 %.4f / 解析 %.4f mm³，相对误差 %.4f%%\n",
                s5.volumeMm3, tru5, relErrOf(s5.volumeMm3, tru5) * 100.0);
 
-        // 小 ROI：角点加权模型（core/RoiExtractor.cpp:97-102 的 2x2x2 超采样）
-        // 的量化偏差按 O(voxel/r) 增长，r<=3mm 时实测超过 PRD 的 1%。
-        // 这不是用例写错，也不是崩溃级缺陷，而是模型的固有精度上限 -> FINDING。
+        // 小 ROI：旧模型（2x2x2 角点加权，量化步长 1/8）的偏差按 O(voxel/r) 增长，
+        // r<=6mm 时实测 1.35%~5.42%，违反 PRD AC-03。
+        // 现已改成"角点快速通道 + 跨球面体素 4x4x4 中点超采样"（core/RoiExtractor.cpp
+        // sphereWeight()），量化步长降到 1/64，这三档应当回到 1% 内。
+        // 保留 FINDING 通道作为兜底：若将来又退化，报告里能看到实测数字而不是静默通过。
         const double smallR[3] = {3.0, 6.0, 2.0};
         for (int i = 0; i < 3; ++i) {
             RoiDef rr; rr.type = ROI_SPHERE; rr.sphereCenter = Vec3(c, c, c); rr.sphereRadius = smallR[i];
@@ -1323,6 +1325,27 @@ static void group7Manager() {
         for (size_t i = 0; i < plan.size(); ++i)
             if (plan[i].kind == OK_CAPSULE) hasCapsule = true;
         checkTrue("方案叠加含种植体轮廓", hasCapsule);
+
+        // AC-10 可用性：叠加层文字必须短。旧版本每颗种植体挂一条 40 字的指标行
+        // 加一整段 warnText（100+ 字），11 颗时把 3D 渲染区完全盖住。
+        // 这里钉住契约：单条标签 <= 64 字节（"神经管距离危险 0.5mm（安全值 >= 2.0mm）"
+        // 这类单条告警本身就有 51 字节，不能再压），且每条不含 "; "（多告警已折叠）。
+        size_t longest = 0, textCount = 0;
+        std::string longestText;
+        bool hasMulti = false;
+        for (size_t i = 0; i < plan.size(); ++i) {
+            if (plan[i].kind != OK_TEXT) continue;
+            ++textCount;
+            if (plan[i].text.find("; ") != std::string::npos) hasMulti = true;
+            if (plan[i].text.size() > longest) {
+                longest = plan[i].text.size();
+                longestText = plan[i].text;
+            }
+        }
+        checkTrue("方案叠加文字标签不超过 64 字节（AC-10 可读性）", longest <= 64);
+        checkTrue("方案叠加不拼接多条告警（只用 (+N) 折叠）", !hasMulti);
+        printf("        方案叠加文字标签 %zu 条，最长 %zu 字节：\"%s\"\n",
+               textCount, longest, longestText.c_str());
     }
     // snapToVoxelCenter：落点消抖必须真的吸附到体素中心
     {
@@ -3323,6 +3346,33 @@ static void group16JsonIntNarrowing() {
 // 入口
 // ============================================================================
 
+// ============================================================================
+// 组 17：D-13"待重算"判定（SR/PDF 跳过口径的单一数据源）
+//   detailJson.error 非空 => 待重算；空串/缺键/畸形 JSON => 正常记录。
+// ============================================================================
+static void group17PendingPolicy() {
+    beginGroup("组 17  D-13 待重算判定（SR/PDF 跳过口径）");
+
+    MeasureRecord r;
+    r.detailJson = "";
+    checkTrue("空 detailJson 不判待重算", !MeasurementManager::isPending(r));
+
+    r.detailJson = "{\"d\":12.345}";
+    checkTrue("正常详情不判待重算", !MeasurementManager::isPending(r));
+
+    r.detailJson = "{\"error\":\"\"}";
+    checkTrue("error 为空串不判待重算", !MeasurementManager::isPending(r));
+
+    r.detailJson = "{\"error\":\"体数据未绑定\"}";
+    checkTrue("error 非空判待重算", MeasurementManager::isPending(r));
+
+    r.detailJson = "{\"d\":1.0,\"error\":\"点数不足\"}";
+    checkTrue("带数值但 error 非空仍判待重算", MeasurementManager::isPending(r));
+
+    r.detailJson = "{bad json";
+    checkTrue("畸形 detailJson 不误判待重算", !MeasurementManager::isPending(r));
+}
+
 int main() {
     // 崩溃时最后几行日志不能整块丢掉（块缓冲的 stdout 在 SIGSEGV 下不会被刷）
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -3344,6 +3394,7 @@ int main() {
     group14ImplantLibraryAndCrown();
     group15NerveRisk();
     group16JsonIntNarrowing();
+    group17PendingPolicy();
 
     printf("\n================ PRD §6 精度实测汇总 ================\n");
     printf("  AC-01 距离  最坏绝对误差 = %.3e mm（要求 <= 0.1 mm）%s\n",

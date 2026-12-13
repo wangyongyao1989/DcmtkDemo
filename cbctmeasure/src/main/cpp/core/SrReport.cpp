@@ -208,6 +208,8 @@ SrCodeTriple cReportRoot()  { return SrCodeTriple("126000", "DCM", "Imaging Meas
 SrCodeTriple cProcedure()   { return SrCodeTriple("121058", "DCM", "Procedure reported"); }
 SrCodeTriple cImageRegion() { return SrCodeTriple("111030", "DCM", "Image Region"); }
 SrCodeTriple cSelRegion()   { return SrCodeTriple("111099", "DCM", "Selected region"); }
+/** D-13：待重算记录的说明项（TEXT，不承载数值） */
+SrCodeTriple cPendingNote() { return localCode("PENDING", "Pending recalculated measurements"); }
 
 /** 测量类型 -> 概念码（PRD 5.1.2 的 M-01 ~ M-08、5.3.3 的 S-07 ~ S-10；由 JNI 层填充 SrMeasureItem 时复用） */
 SrCodeTriple conceptForType(int measureType)
@@ -427,7 +429,13 @@ std::string impressionText(const std::vector<SrMeasureItem> &items,
         }
     }
     std::ostringstream os;
-    os << "共 " << items.size() << " 条测量、" << implants.size() << " 颗种植体方案。";
+    // D-13：描述里的条数与实际写入 NUM 的条数保持一致，待重算记录不计入。
+    size_t pending = 0;
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (items[i].pending) ++pending;
+    }
+    os << "共 " << (items.size() - pending) << " 条测量、"
+       << implants.size() << " 颗种植体方案。";
     if (implants.empty()) {
         os << "本次未包含种植体规划。";
     } else if (red > 0) {
@@ -528,11 +536,13 @@ bool writeSrFile(const std::string &outPath,
                  const std::vector<NervePath> &nervePaths,
                  const std::string &operatorName,
                  const std::string &description,
+                 int &outSkipped,
                  std::string &outSopUID,
                  std::string &outError)
 {
     outSopUID.clear();
     outError.clear();
+    outSkipped = 0;
     if (outPath.empty()) {
         outError = "SR output path is empty";
         return false;
@@ -618,11 +628,17 @@ bool writeSrFile(const std::string &outPath,
         w.addText(cProcedure(), meta.str());
     }
 
-    // 2) 测量数据表（M-01 ~ M-08）：统一放在 Imaging Measurements 容器里
+    // 2) 测量数据表（M-01 ~ M-08）：统一放在 Imaging Measurements 容器里。
+    //    D-13：待重算记录不写 NUM（写 0.0 会被下游当成真实值），只统计条数并在
+    //    容器内追加一条 TEXT；PDF 报告用同一口径（见 ReportGenerator.drawMeasureTable）。
     if (!items.empty()) {
         if (w.openContainer(cImagingMeas())) {
             for (size_t i = 0; i < items.size(); ++i) {
                 const SrMeasureItem &it = items[i];
+                if (it.pending) {
+                    ++outSkipped;
+                    continue;
+                }
                 SrCodeTriple concept = it.concept;
                 if (concept.codeValue.empty()) {
                     concept = cDistance();
@@ -633,6 +649,13 @@ bool writeSrFile(const std::string &outPath,
                              ? (it.name.empty() ? it.note : (it.note.empty() ? it.name
                                                                               : it.name + " | " + it.note))
                              : std::string());
+            }
+            if (outSkipped > 0) {
+                std::ostringstream note;
+                note << "本次报告未纳入 " << outSkipped
+                     << " 条待重算测量记录（体数据未绑定或点数不足），"
+                        "请重新计算后另行导出。";
+                w.addText(cPendingNote(), note.str());
             }
             w.closeContainer();
         }

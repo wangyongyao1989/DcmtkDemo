@@ -46,6 +46,12 @@ struct SrMeasureItem {
     double value = 0.0;
     std::string unit;                  // PRD 使用的单位符号：mm / deg / cm3 / cm2 / HU
     std::string note;                  // 中文备注，写入 UT 文本
+    /**
+     * D-13：该记录当前"待重算"（detailJson.error 非空，体数据未绑定或点数不足）。
+     * SR/PDF 一律不写数值，只在报告里注明未纳入条数 —— 写 NUM 0.0 会被下游
+     * 当成真实测量值，是所有口径里误读风险最高的一种。
+     */
+    bool pending = false;
 };
 
 /**
@@ -90,6 +96,7 @@ namespace SrReport {
     /**
      * 生成 Comprehensive SR 并落盘。
      * @param outPath 目标 .dcm 绝对路径（上层已按 {StudyUID}_{SeriesUID}.sr.dcm 命名）
+     * @param outSkipped 回填被跳过的"待重算"测量条数（D-13 口径：不写 0.0，只记数）
      * @param outSopUID 非空时回填新建 SR 的 SOP Instance UID（供 C-STORE 归档）
      */
     bool writeSrFile(const std::string &outPath,
@@ -99,6 +106,7 @@ namespace SrReport {
                      const std::vector<NervePath> &nervePaths,
                      const std::string &operatorName,
                      const std::string &description,
+                     int &outSkipped,
                      std::string &outSopUID,
                      std::string &outError);
 
